@@ -104,6 +104,13 @@ Brand voice rules (from the brand book):
     Checkpoints strip is one line at ≥1200px; hero is `min-height: 100vh`.
     Instagram handle: **@table.andcompany**.
 
+10b. **Desktop (≥901px) is a separate layout (dev branch work, Oct 23).** Collections are stacked
+    product rows (thumb strip + one large 3:4 photo + details always open), built by a script at the end
+    of `index.html` (`.gallery`). Desktop has no side arrows and no "Learn more" (rules 10 and 4 apply to
+    mobile only). All desktop CSS sits inside `@media (min-width:901px)`; mobile must stay pixel-identical.
+    Hero: `hero-desk-only` (landscape table photo) and `hero-mob-only` (vertical photos) classes; close-ups
+    show on both. Thumbs live in `img/t/`. One shared container (`--wrap`) keeps every section aligned.
+
 11. **Mobile has no "carousel of carousels."** At ≤900px the collections
     row (`.collections-grid`) switches from horizontal-scroll to normal
     wrap and each `.collection-card` goes full-width, stacking vertically.
