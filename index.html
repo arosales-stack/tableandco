@@ -952,10 +952,7 @@
         <div class="inquiry-detail"><span>Response</span><span>Within 48 hours</span></div>
       </div>
     </div>
-    <form onsubmit="handleSubmit(event)" action="https://formsubmit.co/hello@tableandco.co" method="POST">
-      <input type="hidden" name="_subject" value="New inquiry — Table & Co." />
-      <input type="hidden" name="_template" value="table" />
-      <input type="hidden" name="_captcha" value="false" />
+    <form onsubmit="handleSubmit(event)" action="/api/inquiry" method="POST">
       <input type="text" name="_honey" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0;" />
       <div class="form-row">
         <input type="text" name="name" placeholder="Your name" required />
@@ -990,7 +987,7 @@
 
 <script>
 
-  // Inquiry form -> FormSubmit (free) -> emailed to hello@tableandco.co
+  // Inquiry form -> /api/inquiry (worker.js): saved to the database, then emailed to Table & Co.
   function handleSubmit(e) {
     e.preventDefault();
     const form = e.target;
@@ -1000,14 +997,14 @@
     btn.disabled = true;
     btn.textContent = 'Sending…';
     status.textContent = '';
-    fetch('https://formsubmit.co/ajax/hello@tableandco.co', {
+    fetch('/api/inquiry', {
       method: 'POST',
-      headers: { 'Accept': 'application/json' },
-      body: new FormData(form)
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify(Object.fromEntries(new FormData(form).entries()))
     })
       .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, data: d }; }); })
       .then(function(res) {
-        if (res.ok && String(res.data.success) === 'true') {
+        if (res.ok && res.data.ok === true) {
           form.reset();
           btn.textContent = 'Inquiry sent';
           status.textContent = 'Thank you — we\'ll be in touch within 48 hours.';

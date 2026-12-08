@@ -117,6 +117,14 @@ Brand voice rules (from the brand book):
     Each card keeps its own small internal photo carousel, but that's one
     layer, not nested inside a second horizontal-scroll layer.
 
+12. **Inquiry form = our own handler, not FormSubmit (Dec 2026).** FormSubmit was silently not delivering.
+    The form POSTs JSON to `/api/inquiry` (`worker.js`, run first only for `/api/*`; everything else is
+    static assets). Each inquiry is saved to D1 (`tableandco-inquiries`, table `inquiries`) FIRST, then emailed
+    via the Cloudflare `send_email` binding from `forms@mail.tableandco.co` to hello@tableandco.co and
+    a.rosales@metodas.co (reply-to = the customer). Visitor sees an error only if BOTH save and email fail.
+    Tests: `node scripts/test_inquiry.mjs`. Never put DNS records on the root domain for sending: root MX is
+    Google Workspace; sending lives on `mail.tableandco.co` only.
+
 Collection short descriptions (`.collection-desc`) are capped at 300 characters (Audra).
 
 Each collection's details panel has 4 fact rows in this order: Time period, Place settings (or Pieces), Best for, Style. Field limits (so text never breaks the layout): desc 300, tag 20, Time period 25, Place settings/Pieces 20, Best for 80, Style 50, extra paragraph 200. `.collection-details.expanded` max-height is 900px to fit worst-case text.

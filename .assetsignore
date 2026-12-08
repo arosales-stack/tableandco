@@ -5,3 +5,5 @@ wrangler.jsonc
 .git
 node_modules
 scripts/
+worker.js
+package.json

@@ -1,6 +1,15 @@
 {
   "name": "tableandco",
+  "main": "worker.js",
   "compatibility_date": "2026-10-01",
-  "assets": { "directory": "./" },
+  "assets": { "directory": "./", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "tableandco-inquiries", "database_id": "REPLACE_AFTER_CREATE" }
+  ],
+  "send_email": [{ "name": "EMAIL" }],
+  "vars": {
+    "INQUIRY_TO": "hello@tableandco.co,a.rosales@metodas.co",
+    "INQUIRY_FROM": "forms@mail.tableandco.co"
+  },
   "previews": {}
 }
