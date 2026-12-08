@@ -22,7 +22,7 @@ assert.deepEqual(t.sent.map(m=>m.to[0]).sort(),['a.rosales@metodas.co','hello@ta
 assert.equal(t.sent[0].replyTo.email,'ana@example.com'); assert(t.sent[0].html.includes('&lt;b&gt;Test')); assert(!t.sent[0].html.includes('<b>Test'));
 t=mkEnv({mailFail:true}); r=await post(t.env,good); assert.equal(r.status,502); assert.equal(t.rows[0].status,'FAILED'); // saved in DB, visitor told to email us (never silent)
 t=mkEnv({failTo:'hello@tableandco.co'}); r=await post(t.env,good); assert.equal(r.status,200); assert.equal(t.sent.length,1); assert.equal(t.sent[0].to[0],'a.rosales@metodas.co'); assert.match(t.rows[0].status,/PARTIAL 1\/2/); // one refused, other still gets it
-t=mkEnv({dbFail:true}); r=await post(t.env,good); assert.equal(r.status,200); assert.equal(t.sent.length,1); // emailed, db down
+t=mkEnv({dbFail:true}); r=await post(t.env,good); assert.equal(r.status,200); assert.equal(t.sent.length,2); // emailed, db down
 t=mkEnv({dbFail:true,mailFail:true}); r=await post(t.env,good); assert.equal(r.status,502); assert.equal((await r.json()).ok,false); // honest error
 t=mkEnv(); r=await post(t.env,{...good,email:'nope'}); assert.equal(r.status,400); assert.equal(t.rows.length,0);
 t=mkEnv(); r=await post(t.env,{...good,_honey:'spam'}); assert.equal(r.status,200); assert.equal(t.rows.length,0); assert.equal(t.sent.length,0);
