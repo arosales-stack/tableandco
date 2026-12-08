@@ -4,7 +4,7 @@
   "compatibility_date": "2026-10-01",
   "assets": { "directory": "./", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
   "d1_databases": [
-    { "binding": "DB", "database_name": "tableandco-inquiries", "database_id": "REPLACE_AFTER_CREATE" }
+    { "binding": "DB", "database_name": "tableandco-inquiries", "database_id": "b287f0b5-0e62-46f7-a89f-ce6cf1970ae1" }
   ],
   "send_email": [{ "name": "EMAIL" }],
   "vars": {
