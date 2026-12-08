@@ -1,6 +1,6 @@
 import worker, { parseInquiry } from '../worker.js';
 import assert from 'node:assert/strict';
-function mkEnv({dbFail=false, mailFail=false}={}) {
+function mkEnv({dbFail=false, mailFail=false, failTo=null}={}) {
   const rows=[], sent=[];
   const env = {
     INQUIRY_TO:'hello@tableandco.co,a.rosales@metodas.co', INQUIRY_FROM:'forms@mail.tableandco.co',
@@ -9,7 +9,7 @@ function mkEnv({dbFail=false, mailFail=false}={}) {
       prepare:(sql)=>({ bind:(...a)=>({ run:async()=>{ if(dbFail) throw new Error('db down');
         if(sql.startsWith('INSERT')){ rows.push({id:rows.length+1,args:a,status:'pending'}); return {meta:{last_row_id:rows.length}}; }
         if(sql.startsWith('UPDATE')){ rows.find(r=>r.id===a[1]).status=a[0]; return {}; } } }) }) },
-    EMAIL:{ send: async(m)=>{ if(mailFail){const e=new Error('x'); e.code='E_DELIVERY_FAILED'; throw e;} sent.push(m); return {messageId:'m1'}; } },
+    EMAIL:{ send: async(m)=>{ if(mailFail||(failTo&&m.to.includes(failTo))){const e=new Error('x'); e.code='E_DELIVERY_FAILED'; throw e;} sent.push(m); return {messageId:'m1'}; } },
   };
   return {env,rows,sent};
 }
@@ -17,10 +17,11 @@ const post=(env,body,ct='application/json')=>worker.fetch(new Request('https://x
 const good={name:'Ana <b>Test</b>',email:'ana@example.com',event_date:'2027-05-01',guests:'40',occasion:'Dinner party',message:'Hello & welcome',_honey:''};
 let t;
 t=mkEnv(); let r=await post(t.env,good); assert.equal(r.status,200); assert.equal((await r.json()).ok,true);
-assert.equal(t.rows.length,1); assert.equal(t.rows[0].status,'sent'); assert.equal(t.sent.length,1);
-assert.deepEqual(t.sent[0].to,['hello@tableandco.co','a.rosales@metodas.co']);
+assert.equal(t.rows.length,1); assert.equal(t.rows[0].status,'sent'); assert.equal(t.sent.length,2);
+assert.deepEqual(t.sent.map(m=>m.to[0]).sort(),['a.rosales@metodas.co','hello@tableandco.co']);
 assert.equal(t.sent[0].replyTo.email,'ana@example.com'); assert(t.sent[0].html.includes('&lt;b&gt;Test')); assert(!t.sent[0].html.includes('<b>Test'));
-t=mkEnv({mailFail:true}); r=await post(t.env,good); assert.equal(r.status,200); assert.equal(t.rows[0].status,'FAILED'); // saved, not lost
+t=mkEnv({mailFail:true}); r=await post(t.env,good); assert.equal(r.status,502); assert.equal(t.rows[0].status,'FAILED'); // saved in DB, visitor told to email us (never silent)
+t=mkEnv({failTo:'hello@tableandco.co'}); r=await post(t.env,good); assert.equal(r.status,200); assert.equal(t.sent.length,1); assert.equal(t.sent[0].to[0],'a.rosales@metodas.co'); assert.match(t.rows[0].status,/PARTIAL 1\/2/); // one refused, other still gets it
 t=mkEnv({dbFail:true}); r=await post(t.env,good); assert.equal(r.status,200); assert.equal(t.sent.length,1); // emailed, db down
 t=mkEnv({dbFail:true,mailFail:true}); r=await post(t.env,good); assert.equal(r.status,502); assert.equal((await r.json()).ok,false); // honest error
 t=mkEnv(); r=await post(t.env,{...good,email:'nope'}); assert.equal(r.status,400); assert.equal(t.rows.length,0);

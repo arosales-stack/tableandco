@@ -53,14 +53,19 @@ async function notify(env, d) {
     '<table cellpadding="6" style="font-family:Arial,sans-serif;font-size:15px;border-collapse:collapse">' +
     rows.map(([k, v]) => `<tr><td style="color:#666;vertical-align:top"><b>${esc(k)}</b></td><td style="white-space:pre-wrap">${esc(v)}</td></tr>`).join('') +
     '</table><p style="font-family:Arial,sans-serif;font-size:13px;color:#666">Reply to this email to answer the customer.</p>';
-  await env.EMAIL.send({
+  const recipients = String(env.INQUIRY_TO).split(',').map((x) => x.trim()).filter(Boolean);
+  // One message PER recipient: if one address is refused, the others still get it.
+  const results = await Promise.allSettled(recipients.map((to) => env.EMAIL.send({
     from: { email: env.INQUIRY_FROM, name: 'Table & Co. website' },
-    to: String(env.INQUIRY_TO).split(',').map((s) => s.trim()).filter(Boolean),
+    to: [to],
     replyTo: { email: d.email, name: d.name },
     subject: `New inquiry — ${d.name} · ${d.event_date}`,
     text,
     html,
-  });
+  })));
+  const ok = results.filter((r) => r.status === 'fulfilled').length;
+  results.forEach((r, i) => { if (r.status === 'rejected') console.error('inquiry email failed for', recipients[i], r.reason && (r.reason.code || r.reason.message)); });
+  return { ok, total: recipients.length };
 }
 
 export async function handleInquiry(request, env) {
@@ -80,14 +85,16 @@ export async function handleInquiry(request, env) {
   if (parsed.errors) return json({ ok: false, error: 'invalid', fields: parsed.errors }, 400);
   const d = parsed.data;
 
-  let id = null, saved = false, emailed = false;
+  let id = null, saved = false, sentCount = 0, total = 0;
   try { id = await save(env, d); saved = true; } catch (e) { console.error('inquiry save failed', e && e.message); }
-  try { await notify(env, d); emailed = true; } catch (e) { console.error('inquiry email failed', e && (e.code || e.message)); }
+  try { const n = await notify(env, d); sentCount = n.ok; total = n.total; } catch (e) { console.error('inquiry email failed', e && (e.code || e.message)); }
   if (saved && id != null) {
-    try { await env.DB.prepare('UPDATE inquiries SET email_status=? WHERE id=?').bind(emailed ? 'sent' : 'FAILED', id).run(); } catch (e) { /* ignore */ }
+    const status = sentCount === total && total > 0 ? 'sent' : sentCount > 0 ? `PARTIAL ${sentCount}/${total}` : 'FAILED';
+    try { await env.DB.prepare('UPDATE inquiries SET email_status=? WHERE id=?').bind(status, id).run(); } catch (e) { /* ignore */ }
   }
-  // Success only if the inquiry is safe somewhere. Both failing = tell the visitor honestly.
-  if (!saved && !emailed) return json({ ok: false, error: 'unavailable' }, 502);
+  // Success ONLY if at least one person was actually emailed. If nobody was emailed the visitor
+  // sees the error + our email address (nothing silent); the inquiry is still saved in the database.
+  if (sentCount === 0) return json({ ok: false, error: 'unavailable' }, 502);
   return json({ ok: true });
 }
 
