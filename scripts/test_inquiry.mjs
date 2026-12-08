@@ -1,4 +1,4 @@
-import worker, { parseInquiry } from '../worker.js';
+import worker, { parseInquiry, dailyCheck } from '../worker.js';
 import assert from 'node:assert/strict';
 function mkEnv({dbFail=false, mailFail=false, failTo=null}={}) {
   const rows=[], sent=[];
@@ -30,4 +30,12 @@ t=mkEnv(); r=await post(t.env,'x'.repeat(30000)); assert.equal(r.status,413);
 t=mkEnv(); r=await post(t.env,'not json'); assert.equal(r.status,400);
 t=mkEnv(); r=await worker.fetch(new Request('https://x.co/api/inquiry'),t.env); assert.equal(r.status,405);
 t=mkEnv(); r=await worker.fetch(new Request('https://x.co/'),t.env); assert.equal(await r.text(),'asset');
+// daily check: alerts only when something was not fully emailed
+{
+  const sent=[]; const mk=(rows)=>({ INQUIRY_TO:'hello@tableandco.co,a.rosales@metodas.co', INQUIRY_ALERT:'a.rosales@metodas.co', INQUIRY_FROM:'forms@mail.tableandco.co',
+    DB:{ prepare:()=>({ bind:()=>({ all:async()=>({results:rows}) }) }) }, EMAIL:{ send:async(m)=>{ sent.push(m); } } });
+  assert.equal(await dailyCheck(mk([])),0); assert.equal(sent.length,0);
+  assert.equal(await dailyCheck(mk([{id:7,created_at:'2026-12-08T10:00:00Z',name:'Ann',email:'a@b.co',event_date:'2027-05-01',guests:'40',occasion:'',message:'hi',email_status:'FAILED'}])),1);
+  assert.equal(sent.length,1); assert.deepEqual(sent[0].to,['a.rosales@metodas.co']); assert.match(sent[0].text,/Ann/);
+}
 console.log('ALL TESTS PASS');

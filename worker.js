@@ -98,6 +98,26 @@ export async function handleInquiry(request, env) {
   return json({ ok: true });
 }
 
+
+// Daily safety net (cron): any inquiry from the last 26 h that was NOT fully emailed is sent to
+// INQUIRY_ALERT (default: first recipient of INQUIRY_TO) so nothing waits unseen in the database.
+export async function dailyCheck(env) {
+  const { results } = await env.DB
+    .prepare("SELECT id, created_at, name, email, event_date, guests, occasion, message, email_status FROM inquiries WHERE email_status != 'sent' AND created_at > ? ORDER BY id")
+    .bind(new Date(Date.now() - 26 * 3600 * 1000).toISOString()).all();
+  if (!results || !results.length) return 0;
+  const to = String(env.INQUIRY_ALERT || env.INQUIRY_TO).split(',').map((x) => x.trim()).filter(Boolean);
+  const body = results.map((r) => `#${r.id} ${r.created_at} [${r.email_status}]\n${r.name} <${r.email}> · ${r.event_date} · ${r.guests} guests · ${r.occasion || '—'}\n${r.message || ''}`).join('\n\n---\n\n');
+  const sends = await Promise.allSettled(to.map((t) => env.EMAIL.send({
+    from: { email: env.INQUIRY_FROM, name: 'Table & Co. website' },
+    to: [t],
+    subject: `ATTENTION — ${results.length} website inquiry(ies) were not fully emailed`,
+    text: 'These inquiries are saved but at least one recipient did not get the email. Please answer them:\n\n' + body,
+  })));
+  sends.forEach((r) => { if (r.status === 'rejected') console.error('daily alert failed', r.reason && (r.reason.code || r.reason.message)); });
+  return results.length;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -107,4 +127,5 @@ export default {
     }
     return env.ASSETS.fetch(request);
   },
+  async scheduled(controller, env, ctx) { ctx.waitUntil(dailyCheck(env)); },
 };
