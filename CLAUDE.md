@@ -117,13 +117,27 @@ Brand voice rules (from the brand book):
     Each card keeps its own small internal photo carousel, but that's one
     layer, not nested inside a second horizontal-scroll layer.
 
-12. **Inquiry form = our own handler, not FormSubmit (Dec 2026).** FormSubmit was silently not delivering.
-    The form POSTs JSON to `/api/inquiry` (`worker.js`, run first only for `/api/*`; everything else is
-    static assets). Each inquiry is saved to D1 (`tableandco-inquiries`, table `inquiries`) FIRST, then emailed
-    via the Cloudflare `send_email` binding from `forms@mail.tableandco.co` to hello@tableandco.co and
-    a.rosales@metodas.co (reply-to = the customer). Visitor sees an error only if BOTH save and email fail.
-    Tests: `node scripts/test_inquiry.mjs`. Never put DNS records on the root domain for sending: root MX is
-    Google Workspace; sending lives on `mail.tableandco.co` only.
+12. **Inquiry form = our own handler, not FormSubmit (Dec 2026). HARD RULES — read `FORMS-SAFETY.md` in the
+    metodas repo (also in the Metodas Project docs) before touching the form, `worker.js` or `wrangler.jsonc`.**
+    FormSubmit silently lost ~3 months of inquiries. The form POSTs JSON to `/api/inquiry` (`worker.js`, run first
+    only for `/api/*`). Each inquiry is SAVED to D1 (`tableandco-inquiries`, table `inquiries`, `email_status=pending`)
+    FIRST, then emailed via the Cloudflare `send_email` binding `EMAIL` from `forms@mail.tableandco.co`, ONE message
+    per address of `INQUIRY_TO` (hello@tableandco.co, a.rosales@metodas.co), reply-to = the customer, one retry after
+    1 s for temporary errors (not for recipient/plan refusals). Status = `sent` / `PARTIAL x/y` / `FAILED` + exact
+    error per refused address. **The visitor sees "thank you" ONLY if at least one email left; otherwise 502 and the
+    error with our address** (the inquiry stays saved in D1).
+    - **Hourly check** (cron `17 * * * *` in `wrangler.jsonc`, applied by this repo's build — still read it back via the
+      Cloudflare API): inquiries of the last 48 h not `sent`/`alerted` (incl. `pending` older than 10 min) → one alert
+      email, then `alerted (…)`; every run logged in table `checks`.
+    - **Health:** `GET https://tableandco.co/api/health` (no personal data) → 200 ok / 503. Watched every 3 h by the
+      GitHub monitor in the metodas repo (`.github/workflows/lead-monitor.yml`), with a real test inquiry every Monday
+      ("TEST Claude" — normal to receive it).
+    - **Workers Free plan: `send_email` only reaches VERIFIED destination addresses** (`E_RECIPIENT_PLAN_RESTRICTED`
+      otherwise — this cut hello@ off until 2026-12-10). A new recipient must first be added in Cloudflare → Compute →
+      Email Service → Email Routing → "Destination addresses" and confirmed by its owner, BEFORE it goes in `INQUIRY_TO`.
+      Never click "Onboard Domain"/"Add records": root MX is Google Workspace; sending lives on `mail.tableandco.co` only.
+    - Tests: `node scripts/test_inquiry.mjs` → `ALL TESTS PASS`. After any change: push, check-run success, then the
+      dry monitor (and a real-send run if the form/handler/recipients changed) — see FORMS-SAFETY.md section 3.
 
 Collection short descriptions (`.collection-desc`) are capped at 300 characters (Audra).
 
