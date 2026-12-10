@@ -39,6 +39,17 @@ async function save(env, d) {
   return r.meta?.last_row_id ?? null;
 }
 
+// One retry after 1 s for a temporary failure. A plan/recipient refusal (E_RECIPIENT_PLAN_RESTRICTED: the address is
+// not a verified destination on the Workers Free plan) is permanent and is not retried.
+async function sendRetry(env, msg) {
+  try { return await env.EMAIL.send(msg); }
+  catch (e) {
+    if (e && /RECIPIENT|NOT_ALLOWED|INVALID/i.test(String(e.code || e.message))) throw e;
+    await new Promise((r) => setTimeout(r, 1000));
+    return env.EMAIL.send(msg);
+  }
+}
+
 async function notify(env, d) {
   const rows = [
     ['Name', d.name],
@@ -55,7 +66,7 @@ async function notify(env, d) {
     '</table><p style="font-family:Arial,sans-serif;font-size:13px;color:#666">Reply to this email to answer the customer.</p>';
   const recipients = String(env.INQUIRY_TO).split(',').map((x) => x.trim()).filter(Boolean);
   // One message PER recipient: if one address is refused, the others still get it.
-  const results = await Promise.allSettled(recipients.map((to) => env.EMAIL.send({
+  const results = await Promise.allSettled(recipients.map((to) => sendRetry(env, {
     from: { email: env.INQUIRY_FROM, name: 'Table & Co. website' },
     to: [to],
     replyTo: { email: d.email, name: d.name },
@@ -104,16 +115,38 @@ export async function handleInquiry(request, env) {
 // Hourly safety net (cron "17 * * * *", Dec 2026): any inquiry of the last 48 h that was NOT fully emailed is sent
 // ONCE to INQUIRY_ALERT (default: every address of INQUIRY_TO), then marked "alerted (…)". Every run is logged in the
 // `checks` table, so we can prove the check really runs.
+// Not fully emailed in the last 48 h and not yet alerted. "pending" younger than 10 min = being sent right now;
+// older = the Worker died between saving and emailing -> it must be alerted too.
+const UNSENT_SQL = (cols) => `SELECT ${cols} FROM inquiries WHERE email_status NOT LIKE 'sent%' AND email_status NOT LIKE 'alerted%' AND created_at > ? AND NOT (email_status = 'pending' AND created_at > ?)`;
+const unsentArgs = () => [new Date(Date.now() - 48 * 3600 * 1000).toISOString(), new Date(Date.now() - 10 * 60 * 1000).toISOString()];
+
+// GET /api/health — public, NO personal data. Read by the GitHub monitor in the metodas repo
+// (.github/workflows/lead-monitor.yml). ok = hourly check ran < 90 min ago, its last alert went out, nothing unsent.
+export async function health(env) {
+  const out = { ok: false, now: new Date().toISOString() };
+  try {
+    const last = await env.DB.prepare('SELECT ran_at, result FROM checks ORDER BY id DESC LIMIT 1').first();
+    out.last_check_at = last ? last.ran_at : null;
+    out.last_check_age_min = last ? Math.round((Date.now() - Date.parse(last.ran_at)) / 60000) : null;
+    out.last_check_result = last ? String(last.result).replace(/[^\s@<>]+@[^\s@<>]+/g, '[email]').slice(0, 200) : null;
+    const u = await env.DB.prepare(UNSENT_SQL('COUNT(*) AS n')).bind(...unsentArgs()).first();
+    out.unsent_unalerted_48h = u ? u.n : null;
+    const alertFailed = last && /alert sent 0\//.test(String(last.result));
+    out.ok = !!last && out.last_check_age_min < 90 && out.unsent_unalerted_48h === 0 && !alertFailed;
+  } catch (e) { out.error = String(e && e.message).slice(0, 200); }
+  return json(out, out.ok ? 200 : 503);
+}
+
 export async function dailyCheck(env) {
   await env.DB.exec('CREATE TABLE IF NOT EXISTS checks (id INTEGER PRIMARY KEY AUTOINCREMENT, ran_at TEXT NOT NULL, result TEXT)');
   const { results } = await env.DB
-    .prepare("SELECT id, created_at, name, email, event_date, guests, occasion, message, email_status FROM inquiries WHERE email_status NOT LIKE 'sent%' AND email_status NOT LIKE 'alerted%' AND email_status != 'pending' AND created_at > ? ORDER BY id")
-    .bind(new Date(Date.now() - 48 * 3600 * 1000).toISOString()).all();
+    .prepare(UNSENT_SQL('id, created_at, name, email, event_date, guests, occasion, message, email_status') + ' ORDER BY id')
+    .bind(...unsentArgs()).all();
   let result = 'nothing to alert';
   if (results && results.length) {
     const to = String(env.INQUIRY_ALERT || env.INQUIRY_TO).split(',').map((x) => x.trim()).filter(Boolean);
     const body = results.map((r) => `#${r.id} ${r.created_at} [${r.email_status}]\n${r.name} <${r.email}> · ${r.event_date} · ${r.guests} guests · ${r.occasion || '—'}\n${r.message || ''}`).join('\n\n---\n\n');
-    const sends = await Promise.allSettled(to.map((t) => env.EMAIL.send({
+    const sends = await Promise.allSettled(to.map((t) => sendRetry(env, {
       from: { email: env.INQUIRY_FROM, name: 'Table & Co. website' },
       to: [t],
       subject: `ATTENTION — ${results.length} website inquiry(ies) were not fully emailed`,
@@ -131,6 +164,7 @@ export async function dailyCheck(env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === '/api/health' && request.method === 'GET') return health(env);
     if (url.pathname === '/api/inquiry') {
       if (request.method !== 'POST') return json({ ok: false, error: 'method' }, 405);
       return handleInquiry(request, env);

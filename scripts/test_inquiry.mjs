@@ -43,4 +43,16 @@ t=mkEnv(); r=await worker.fetch(new Request('https://x.co/'),t.env); assert.equa
 }
 // the exact error of a refused address is kept in the status
 { const t2=mkEnv({failTo:'hello@tableandco.co'}); await post(t2.env,good); assert.match(t2.rows[0].status,/PARTIAL 1\/2 · hello@tableandco.co: E_DELIVERY_FAILED/); }
+// temporary failure is retried once; a recipient/plan refusal is not
+{ let n=0; const t3=mkEnv(); t3.env.EMAIL.send=async(m)=>{ n++; if(n===1){const e=new Error('t'); e.code='E_INTERNAL'; throw e;} t3.sent.push(m); };
+  t3.env.INQUIRY_TO='a.rosales@metodas.co'; const r3=await post(t3.env,good); assert.equal(r3.status,200); assert.equal(n,2); assert.equal(t3.rows[0].status,'sent');
+  let m=0; const t4=mkEnv(); t4.env.INQUIRY_TO='hello@tableandco.co'; t4.env.EMAIL.send=async()=>{ m++; const e=new Error('r'); e.code='E_RECIPIENT_PLAN_RESTRICTED'; throw e; };
+  const r4=await post(t4.env,good); assert.equal(r4.status,502); assert.equal(m,1); assert.match(t4.rows[0].status,/E_RECIPIENT_PLAN_RESTRICTED/); }
+// health: fresh check + nothing unsent -> 200; stale check or unsent -> 503; never shows an email address
+{ const mkH=(last,n)=>({ DB:{ prepare:(sql)=>({ first:async()=>sql.includes('FROM checks')?last:null, bind:()=>({ first:async()=>({n}) }) }) } });
+  let r5=await worker.fetch(new Request('https://x.co/api/health'),mkH({ran_at:new Date().toISOString(),result:'nothing to alert'},0)); assert.equal(r5.status,200); assert.equal((await r5.json()).ok,true);
+  r5=await worker.fetch(new Request('https://x.co/api/health'),mkH({ran_at:new Date().toISOString(),result:'nothing to alert'},1)); assert.equal(r5.status,503);
+  r5=await worker.fetch(new Request('https://x.co/api/health'),mkH({ran_at:new Date(Date.now()-3*3600e3).toISOString(),result:'nothing to alert'},0)); assert.equal(r5.status,503);
+  r5=await worker.fetch(new Request('https://x.co/api/health'),mkH({ran_at:new Date().toISOString(),result:'1 inquiry(ies), alert sent 0/1 · hello@tableandco.co: X'},0)); const j5=await r5.json(); assert.equal(r5.status,503); assert(!JSON.stringify(j5).includes('hello@tableandco.co'));
+  r5=await worker.fetch(new Request('https://x.co/api/health'),mkH(null,0)); assert.equal(r5.status,503); }
 console.log('ALL TESTS PASS');
