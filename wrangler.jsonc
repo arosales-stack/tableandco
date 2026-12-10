@@ -11,5 +11,6 @@
     "INQUIRY_TO": "hello@tableandco.co,a.rosales@metodas.co",
     "INQUIRY_FROM": "forms@mail.tableandco.co"
   },
+  "triggers": { "crons": ["17 * * * *"] },
   "previews": {}
 }

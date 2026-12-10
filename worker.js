@@ -64,8 +64,9 @@ async function notify(env, d) {
     html,
   })));
   const ok = results.filter((r) => r.status === 'fulfilled').length;
-  results.forEach((r, i) => { if (r.status === 'rejected') console.error('inquiry email failed for', recipients[i], r.reason && (r.reason.code || r.reason.message)); });
-  return { ok, total: recipients.length };
+  const errors = [];
+  results.forEach((r, i) => { if (r.status === 'rejected') { const why = r.reason && (r.reason.code || r.reason.message) || 'unknown'; errors.push(recipients[i] + ': ' + why); console.error('inquiry email failed for', recipients[i], why); } });
+  return { ok, total: recipients.length, errors };
 }
 
 export async function handleInquiry(request, env) {
@@ -85,11 +86,12 @@ export async function handleInquiry(request, env) {
   if (parsed.errors) return json({ ok: false, error: 'invalid', fields: parsed.errors }, 400);
   const d = parsed.data;
 
-  let id = null, saved = false, sentCount = 0, total = 0;
+  let id = null, saved = false, sentCount = 0, total = 0, errors = [];
   try { id = await save(env, d); saved = true; } catch (e) { console.error('inquiry save failed', e && e.message); }
-  try { const n = await notify(env, d); sentCount = n.ok; total = n.total; } catch (e) { console.error('inquiry email failed', e && (e.code || e.message)); }
+  try { const n = await notify(env, d); sentCount = n.ok; total = n.total; errors = n.errors || []; } catch (e) { errors.push('all: ' + (e && (e.code || e.message))); console.error('inquiry email failed', e && (e.code || e.message)); }
   if (saved && id != null) {
-    const status = sentCount === total && total > 0 ? 'sent' : sentCount > 0 ? `PARTIAL ${sentCount}/${total}` : 'FAILED';
+    // The exact error per refused address is kept in the status, so a failing inbox can be diagnosed from the database.
+    const status = (sentCount === total && total > 0 ? 'sent' : sentCount > 0 ? `PARTIAL ${sentCount}/${total}` : 'FAILED') + (errors.length ? ' · ' + errors.join(' | ').slice(0, 300) : '');
     try { await env.DB.prepare('UPDATE inquiries SET email_status=? WHERE id=?').bind(status, id).run(); } catch (e) { /* ignore */ }
   }
   // Success ONLY if at least one person was actually emailed. If nobody was emailed the visitor
@@ -99,23 +101,31 @@ export async function handleInquiry(request, env) {
 }
 
 
-// Daily safety net (cron): any inquiry from the last 26 h that was NOT fully emailed is sent to
-// INQUIRY_ALERT (default: first recipient of INQUIRY_TO) so nothing waits unseen in the database.
+// Hourly safety net (cron "17 * * * *", Dec 2026): any inquiry of the last 48 h that was NOT fully emailed is sent
+// ONCE to INQUIRY_ALERT (default: every address of INQUIRY_TO), then marked "alerted (…)". Every run is logged in the
+// `checks` table, so we can prove the check really runs.
 export async function dailyCheck(env) {
+  await env.DB.exec('CREATE TABLE IF NOT EXISTS checks (id INTEGER PRIMARY KEY AUTOINCREMENT, ran_at TEXT NOT NULL, result TEXT)');
   const { results } = await env.DB
-    .prepare("SELECT id, created_at, name, email, event_date, guests, occasion, message, email_status FROM inquiries WHERE email_status != 'sent' AND created_at > ? ORDER BY id")
-    .bind(new Date(Date.now() - 26 * 3600 * 1000).toISOString()).all();
-  if (!results || !results.length) return 0;
-  const to = String(env.INQUIRY_ALERT || env.INQUIRY_TO).split(',').map((x) => x.trim()).filter(Boolean);
-  const body = results.map((r) => `#${r.id} ${r.created_at} [${r.email_status}]\n${r.name} <${r.email}> · ${r.event_date} · ${r.guests} guests · ${r.occasion || '—'}\n${r.message || ''}`).join('\n\n---\n\n');
-  const sends = await Promise.allSettled(to.map((t) => env.EMAIL.send({
-    from: { email: env.INQUIRY_FROM, name: 'Table & Co. website' },
-    to: [t],
-    subject: `ATTENTION — ${results.length} website inquiry(ies) were not fully emailed`,
-    text: 'These inquiries are saved but at least one recipient did not get the email. Please answer them:\n\n' + body,
-  })));
-  sends.forEach((r) => { if (r.status === 'rejected') console.error('daily alert failed', r.reason && (r.reason.code || r.reason.message)); });
-  return results.length;
+    .prepare("SELECT id, created_at, name, email, event_date, guests, occasion, message, email_status FROM inquiries WHERE email_status NOT LIKE 'sent%' AND email_status NOT LIKE 'alerted%' AND email_status != 'pending' AND created_at > ? ORDER BY id")
+    .bind(new Date(Date.now() - 48 * 3600 * 1000).toISOString()).all();
+  let result = 'nothing to alert';
+  if (results && results.length) {
+    const to = String(env.INQUIRY_ALERT || env.INQUIRY_TO).split(',').map((x) => x.trim()).filter(Boolean);
+    const body = results.map((r) => `#${r.id} ${r.created_at} [${r.email_status}]\n${r.name} <${r.email}> · ${r.event_date} · ${r.guests} guests · ${r.occasion || '—'}\n${r.message || ''}`).join('\n\n---\n\n');
+    const sends = await Promise.allSettled(to.map((t) => env.EMAIL.send({
+      from: { email: env.INQUIRY_FROM, name: 'Table & Co. website' },
+      to: [t],
+      subject: `ATTENTION — ${results.length} website inquiry(ies) were not fully emailed`,
+      text: 'These inquiries are saved but at least one recipient did not get the email. Please answer them:\n\n' + body,
+    })));
+    const okN = sends.filter((r) => r.status === 'fulfilled').length;
+    sends.forEach((r, i) => { if (r.status === 'rejected') console.error('alert failed', to[i], r.reason && (r.reason.code || r.reason.message)); });
+    result = `${results.length} inquiry(ies), alert sent ${okN}/${to.length}` + (okN < to.length ? ' · ' + sends.map((r, i) => r.status === 'rejected' ? to[i] + ': ' + (r.reason && (r.reason.code || r.reason.message)) : '').filter(Boolean).join(' | ') : '');
+    if (okN) for (const r of results) await env.DB.prepare('UPDATE inquiries SET email_status=? WHERE id=?').bind(('alerted (' + r.email_status + ')').slice(0, 400), r.id).run();
+  }
+  await env.DB.prepare('INSERT INTO checks (ran_at, result) VALUES (?, ?)').bind(new Date().toISOString(), result.slice(0, 500)).run();
+  return results ? results.length : 0;
 }
 
 export default {
