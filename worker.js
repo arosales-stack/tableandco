@@ -120,9 +120,9 @@ export async function handleInquiry(request, env) {
 const UNSENT_SQL = (cols) => `SELECT ${cols} FROM inquiries WHERE email_status NOT LIKE 'sent%' AND email_status NOT LIKE 'alerted%' AND created_at > ? AND NOT (email_status = 'pending' AND created_at > ?)`;
 const unsentArgs = () => [new Date(Date.now() - 48 * 3600 * 1000).toISOString(), new Date(Date.now() - 10 * 60 * 1000).toISOString()];
 
-// GET /api/health — public, NO personal data. Read by the GitHub monitor in the metodas repo
+// GET /api/form-status — public, NO personal data. Read by the GitHub monitor in the metodas repo
 // (.github/workflows/lead-monitor.yml). ok = hourly check ran < 90 min ago, its last alert went out, nothing unsent.
-export async function health(env) {
+export async function formStatus(env) {
   const out = { ok: false, now: new Date().toISOString() };
   try {
     const last = await env.DB.prepare('SELECT ran_at, result FROM checks ORDER BY id DESC LIMIT 1').first();
@@ -164,7 +164,7 @@ export async function dailyCheck(env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === '/api/health' && request.method === 'GET') return health(env);
+    if (url.pathname === '/api/form-status' && request.method === 'GET') return formStatus(env);
     if (url.pathname === '/api/inquiry') {
       if (request.method !== 'POST') return json({ ok: false, error: 'method' }, 405);
       return handleInquiry(request, env);

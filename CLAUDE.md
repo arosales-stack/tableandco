@@ -129,7 +129,7 @@ Brand voice rules (from the brand book):
     - **Hourly check** (cron `17 * * * *` in `wrangler.jsonc`, applied by this repo's build — still read it back via the
       Cloudflare API): inquiries of the last 48 h not `sent`/`alerted` (incl. `pending` older than 10 min) → one alert
       email, then `alerted (…)`; every run logged in table `checks`.
-    - **Health:** `GET https://tableandco.co/api/health` (no personal data) → 200 ok / 503. Watched every 3 h by the
+    - **Form status:** `GET https://tableandco.co/api/form-status` (no personal data) → 200 ok / 503. Watched every 3 h by the
       GitHub monitor in the metodas repo (`.github/workflows/lead-monitor.yml`), with a real test inquiry every Monday
       ("TEST Claude" — normal to receive it).
     - **Workers Free plan: `send_email` only reaches VERIFIED destination addresses** (`E_RECIPIENT_PLAN_RESTRICTED`
