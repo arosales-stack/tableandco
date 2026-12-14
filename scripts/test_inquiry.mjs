@@ -55,4 +55,7 @@ t=mkEnv(); r=await worker.fetch(new Request('https://x.co/'),t.env); assert.equa
   r5=await worker.fetch(new Request('https://x.co/api/form-status'),mkH({ran_at:new Date(Date.now()-3*3600e3).toISOString(),result:'nothing to alert'},0)); assert.equal(r5.status,503);
   r5=await worker.fetch(new Request('https://x.co/api/form-status'),mkH({ran_at:new Date().toISOString(),result:'1 inquiry(ies), alert sent 0/1 · hello@tableandco.co: X'},0)); const j5=await r5.json(); assert.equal(r5.status,503); assert(!JSON.stringify(j5).includes('hello@tableandco.co'));
   r5=await worker.fetch(new Request('https://x.co/api/form-status'),mkH(null,0)); assert.equal(r5.status,503); }
+// blocked name: fake ok, nothing stored, nothing sent
+t=mkEnv(); r=await post(t.env,{...good,name:'RobertNow'}); assert.equal(r.status,200); assert.equal((await r.json()).ok,true); assert.equal(t.rows.length,0); assert.equal(t.sent.length,0);
+t=mkEnv(); r=await post(t.env,{...good,name:'Anna Robert'}); assert.equal(t.rows.length,1); // normal Robert is not blocked
 console.log('ALL TESTS PASS');

@@ -16,8 +16,14 @@ const esc = (s) =>
 
 const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim().slice(0, max);
 
+// Blocked senders (name, case-insensitive): answered "ok" but nothing is stored or emailed.
+// Add a word here to block a spammer (Audra, 2026-12-14: Robertnow).
+const BLOCKED_NAMES = ['robertnow'];
+
 export function parseInquiry(fields) {
   if (clean(fields._honey, 50)) return { spam: true };
+  const nm = clean(fields.name, LIMITS.name).toLowerCase();
+  if (BLOCKED_NAMES.some((w) => nm.includes(w))) return { spam: true };
   const d = {};
   for (const k of Object.keys(LIMITS)) d[k] = clean(fields[k], LIMITS[k]);
   const errors = [];
