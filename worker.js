@@ -86,19 +86,6 @@ async function notify(env, d) {
   return { ok, total: recipients.length, errors };
 }
 
-async function verifyTurnstile(env, token, ip) {
-  token = String(token || '');
-  if (!token || token.length > 2048) return 'fail';
-  try {
-    const body = new URLSearchParams({ secret: env.TURNSTILE_SECRET, response: token });
-    if (ip) body.set('remoteip', ip);
-    const r = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body, signal: AbortSignal.timeout(5000) });
-    if (!r.ok) return 'unreachable';
-    const j = await r.json();
-    return j && j.success === true ? 'ok' : 'fail';
-  } catch (e) { console.error('turnstile unreachable', e && e.message); return 'unreachable'; }
-}
-
 export async function handleInquiry(request, env) {
   const raw = await request.text();
   if (raw.length > MAX_BODY) return json({ ok: false, error: 'too_large' }, 413);
@@ -116,22 +103,12 @@ export async function handleInquiry(request, env) {
   if (parsed.errors) return json({ ok: false, error: 'invalid', fields: parsed.errors }, 400);
   const d = parsed.data;
 
-  // Cloudflare Turnstile (bot check). Enforced only when the TURNSTILE_SECRET secret exists.
-  // Missing/failed token -> refused (the page shows our email address). If Cloudflare's check itself is unreachable we
-  // do NOT lose a real customer: the inquiry goes through and is marked "unverified".
-  let unverified = false;
-  if (env.TURNSTILE_SECRET) {
-    const v = await verifyTurnstile(env, fields['cf-turnstile-response'], request.headers.get('CF-Connecting-IP'));
-    if (v === 'fail') return json({ ok: false, error: 'captcha' }, 403);
-    if (v === 'unreachable') unverified = true;
-  }
-
   let id = null, saved = false, sentCount = 0, total = 0, errors = [];
   try { id = await save(env, d); saved = true; } catch (e) { console.error('inquiry save failed', e && e.message); }
   try { const n = await notify(env, d); sentCount = n.ok; total = n.total; errors = n.errors || []; } catch (e) { errors.push('all: ' + (e && (e.code || e.message))); console.error('inquiry email failed', e && (e.code || e.message)); }
   if (saved && id != null) {
     // The exact error per refused address is kept in the status, so a failing inbox can be diagnosed from the database.
-    const status = (sentCount === total && total > 0 ? 'sent' : sentCount > 0 ? `PARTIAL ${sentCount}/${total}` : 'FAILED') + (unverified ? ' (bot check unverified)' : '') + (errors.length ? ' · ' + errors.join(' | ').slice(0, 300) : '');
+    const status = (sentCount === total && total > 0 ? 'sent' : sentCount > 0 ? `PARTIAL ${sentCount}/${total}` : 'FAILED') + (errors.length ? ' · ' + errors.join(' | ').slice(0, 300) : '');
     try { await env.DB.prepare('UPDATE inquiries SET email_status=? WHERE id=?').bind(status, id).run(); } catch (e) { /* ignore */ }
   }
   // Success ONLY if at least one person was actually emailed. If nobody was emailed the visitor
