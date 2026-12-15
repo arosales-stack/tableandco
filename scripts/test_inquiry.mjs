@@ -26,6 +26,17 @@ t=mkEnv({dbFail:true}); r=await post(t.env,good); assert.equal(r.status,200); as
 t=mkEnv({dbFail:true,mailFail:true}); r=await post(t.env,good); assert.equal(r.status,502); assert.equal((await r.json()).ok,false); // honest error
 t=mkEnv(); r=await post(t.env,{...good,email:'nope'}); assert.equal(r.status,400); assert.equal(t.rows.length,0);
 t=mkEnv(); r=await post(t.env,{...good,_honey:'spam'}); assert.equal(r.status,200); assert.equal(t.rows.length,0); assert.equal(t.sent.length,0);
+{ // Turnstile
+  const realFetch=globalThis.fetch; const mode={v:'ok'};
+  globalThis.fetch=async(u,o)=>{ if(String(u).includes('siteverify')){ if(mode.v==='down') throw new Error('net'); if(mode.v==='500') return new Response('x',{status:500}); return new Response(JSON.stringify({success:mode.v==='ok'}),{status:200}); } return realFetch(u,o); };
+  t=mkEnv(); t.env.TURNSTILE_SECRET='s'; r=await post(t.env,{...good,'cf-turnstile-response':'tok'}); assert.equal(r.status,200); assert.equal(t.sent.length,2); assert.equal(t.rows[0].status,'sent');
+  t=mkEnv(); t.env.TURNSTILE_SECRET='s'; r=await post(t.env,good); assert.equal(r.status,403); assert.equal(t.rows.length,0); assert.equal(t.sent.length,0); // no token
+  mode.v='bad'; t=mkEnv(); t.env.TURNSTILE_SECRET='s'; r=await post(t.env,{...good,'cf-turnstile-response':'tok'}); assert.equal(r.status,403); assert.equal(t.rows.length,0); // bot
+  t=mkEnv(); t.env.TURNSTILE_SECRET='s'; r=await post(t.env,{...good,email:'nope'}); assert.equal(r.status,400); // invalid still 400 (monitor)
+  mode.v='down'; t=mkEnv(); t.env.TURNSTILE_SECRET='s'; r=await post(t.env,{...good,'cf-turnstile-response':'tok'}); assert.equal(r.status,200); assert.equal(t.sent.length,2); assert.match(t.rows[0].status,/unverified/); // Cloudflare down: customer not lost
+  mode.v='500'; t=mkEnv(); t.env.TURNSTILE_SECRET='s'; r=await post(t.env,{...good,'cf-turnstile-response':'tok'}); assert.equal(r.status,200); assert.match(t.rows[0].status,/unverified/);
+  globalThis.fetch=realFetch;
+}
 t=mkEnv(); r=await post(t.env,'x'.repeat(30000)); assert.equal(r.status,413);
 t=mkEnv(); r=await post(t.env,'not json'); assert.equal(r.status,400);
 t=mkEnv(); r=await worker.fetch(new Request('https://x.co/api/inquiry'),t.env); assert.equal(r.status,405);

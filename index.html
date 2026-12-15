@@ -598,6 +598,7 @@
   .zoom-overlay.multi .zoom-arrow { display: flex; }
   @media (hover: none) { .zoom-overlay.multi .zoom-arrow { display: none; } }
 </style>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 </head>
 <body>
 
@@ -972,6 +973,7 @@
         <option>Other celebration</option>
       </select>
       <textarea name="message" placeholder="Tell us about your vision — the mood, the colors, the feel you're going for..."></textarea>
+      <div class="cf-turnstile" data-sitekey="0x4AAAAAAGxGBS-p5GkfMGFp9bPhyroSNUU" data-theme="light"></div>
       <button type="submit" class="form-submit">Send inquiry →</button>
       <p class="form-status" id="formStatus" role="status" aria-live="polite"></p>
     </form>
@@ -1015,6 +1017,7 @@
       .catch(function() {
         btn.disabled = false;
         btn.textContent = label;
+        if (window.turnstile) { try { window.turnstile.reset(); } catch (e) {} }
         status.innerHTML = 'Something went wrong. Please email us at <a class="inquiry-link" href="mailto:Hello@tableandco.co">Hello@tableandco.co</a>.';
       });
   }
